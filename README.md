@@ -17,6 +17,7 @@ Configure Argo CD to automatically sync manifests from Git and deploy applicatio
 2.Jenkins CI pipeline triggers, runs SonarQube code analysis, builds the Docker image, and pushes it to AWS ECR.
 3.Jenkins updates the Kubernetes deployment.yaml with the new image tag and commits the change to the Deployment Repository.
 4.Argo CD detects the update, syncs the manifests, and deploys the application to Amazon EKS.
+5.The application becomes live on Kubernetes.
 
 # Final Architecture
 
@@ -40,13 +41,28 @@ Kubernetes (EKS)
 LoadBalancer
    ↓
 Browser → HTML Website
+   ↓
+Monitoring
+
 ```
 
-5.The application becomes live on Kubernetes.
 
 ## Jenkins Installation
 
 Create the EC2 - t2.large .. install the java and jenkins  
+```bash
+sudo apt update
+sudo apt install fontconfig openjdk-21-jre
+java -version
+
+sudo wget -O /etc/apt/keyrings/jenkins-keyring.asc \
+  https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+echo "deb [signed-by=/etc/apt/keyrings/jenkins-keyring.asc]" \
+  https://pkg.jenkins.io/debian-stable binary/ | sudo tee \
+  /etc/apt/sources.list.d/jenkins.list > /dev/null
+sudo apt update
+sudo apt install jenkins
+```
 
 ## Docker Installation
 
@@ -57,8 +73,10 @@ Jenkins needs Docker access to build Docker images during the CI pipeline.
 ```bash
 sudo apt-get update
 sudo apt install -y docker.io
-sudo usermod -aG docker jenkins
-sudo systemctl restart jenkins
+sudo su - 
+usermod -aG docker jenkins
+usermod -aG docker ubuntu
+systemctl restart jenkins
 ```
 
 ---
@@ -121,7 +139,17 @@ sudo apt-get install -y trivy
 ```
 
 ---
+## Install AWSCLI
 
+```bash
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+unzip awscliv2.zip
+sudo ./aws/install
+aws --version
+
+#Configure AWS CLI
+aws configure
+```
 ## Install and Configure kubectl
 ```bash
 curl -o kubectl https://s3.us-west-2.amazonaws.com/amazon-eks/1.29.0/2024-01-04/bin/linux/amd64/kubectl
@@ -132,17 +160,30 @@ kubectl version --client
 
 ---
 
-## Connect to Your EKS Cluster
+## Install eksctl EKS Cluster
 
 ```bash
-curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
-unzip awscliv2.zip
-sudo ./aws/install
-aws configure
-aws eks update-kubeconfig --name <cluster-name> --region <region>
-kubectl get nodes
-```
+curl --silent --location \
+"https://github.com/weaveworks/eksctl/releases/latest/download/eksctl_$(uname -s)_amd64.tar.gz" \
+| tar xz -C /tmp
+sudo mv /tmp/eksctl /usr/local/bin
+eksctl version
 
+```
+##Create EKS Cluster
+
+```bash
+eksctl create cluster \
+--name devops-cluster \
+--region us-east-1 \
+--nodegroup-name workers \
+--node-type t3.medium \
+--nodes 2
+
+#Verify EKS Cluster
+kubectl get nodes
+
+```
 ---
 
 ## Install Helm 3
@@ -259,363 +300,3 @@ prometheus-community/kube-prometheus-stack \
 ```
 ---
 
-## Jenkinsfile
-
-### code checkout
-
-```
-pipeline {
-    agent any
-
-    stages {
-        stage('Checkout') {
-            steps {
-                git branch: 'main',
-                    credentialsId: 'git-cred',
-                    url: 'https://github.com/Reshufowzi/application-code.git'
-            }
-        }
-    }
-}
-```
-### Setting the image for build
-
-```
-pipeline {
-    agent any
-
-    environment {
-        IMAGE_NAME = 'mydockerimage'
-    }
-
-    stages {
-
-        stage("Checkout") {
-            steps {
-                git branch: 'main',
-                    credentialsId: 'git-cred',
-                    url: 'https://github.com/Reshufowzi/application-code.git'
-            }
-        }
-
-        stage('Set Image Tag') {
-            steps {
-                script {
-                    def shortHash = sh(
-                        script: "git rev-parse --short HEAD",
-                        returnStdout: true
-                    ).trim()
-
-                    env.IMAGE_TAG = "${BUILD_NUMBER}-${shortHash}"
-                    echo "Using image tag: ${env.IMAGE_TAG}"
-                }
-            }
-        }
-
-    }
-}
-```
-### added the sonarqube stage for securing the application
-
-```
-pipeline {
-    agent any
-
-    environment {
-        IMAGE_NAME = 'mydockerimage'
-        SONARQUBE_SERVER = 'SonarQubeServer'
-        PATH = "/opt/sonar-scanner/bin:${PATH}"
-    }
-
-    stages {
-
-        stage("Checkout") {
-            steps {
-                git branch: 'main',
-                    credentialsId: 'git-cred',
-                    url: 'https://github.com/Reshufowzi/application-code.git'
-            }
-        }
-
-        stage('Set Image Tag') {
-            steps {
-                script {
-                    def shortHash = sh(
-                        script: "git rev-parse --short HEAD",
-                        returnStdout: true
-                    ).trim()
-
-                    env.IMAGE_TAG = "${BUILD_NUMBER}-${shortHash}"
-                    echo "Using image tag: ${env.IMAGE_TAG}"
-                }
-            }
-        }
-
-        stage('SonarQube Analysis') {
-            steps {
-                withSonarQubeEnv("${SONARQUBE_SERVER}") {
-                    sh 'sonar-scanner'
-                }
-            }
-        }
-
-    }
-}
-
-```
-### Build the docker image and Trivy image 
-
-```
-pipeline {
-    agent any
-
-    environment {
-        IMAGE_NAME = 'mydockerimage'
-        SONARQUBE_SERVER = 'SonarQubeServer'
-        PATH = "/opt/sonar-scanner/bin:${PATH}"
-    }
-
-    stages {
-
-        stage("Checkout") {
-            steps {
-                git branch: 'main',
-                    credentialsId: 'git-cred',
-                    url: 'https://github.com/Reshufowzi/application-code.git'
-            }
-        }
-
-        stage('Set Image Tag') {
-            steps {
-                script {
-                    def shortHash = sh(
-                        script: "git rev-parse --short HEAD",
-                        returnStdout: true
-                    ).trim()
-
-                    env.IMAGE_TAG = "${BUILD_NUMBER}-${shortHash}"
-                    echo "Using image tag: ${env.IMAGE_TAG}"
-                }
-            }
-        }
-
-        stage('SonarQube Analysis') {
-            steps {
-                withSonarQubeEnv("${SONARQUBE_SERVER}") {
-                    sh "sonar-scanner"
-                }
-            }
-        }
-
-        stage('Build Docker Image') {
-            steps {
-                echo "Using updated Image tag ${IMAGE_NAME}:${IMAGE_TAG}"
-
-                sh "docker build -t ${IMAGE_NAME}:${IMAGE_TAG} ."
-                sh "docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:latest"
-            }
-        }
-
-        stage('Image Scan') {
-            steps {
-                sh "trivy image ${IMAGE_NAME}:${IMAGE_TAG} > report.txt"
-            }
-        }
-
-    }
-}
-
-```
-
-### Push to ECR in Aws
-
-```
-pipeline {
-    agent any
-
-    environment {
-        IMAGE_NAME = 'mydockerimage'
-        SONARQUBE_SERVER = 'SonarQubeServer'
-        PATH = "/opt/sonar-scanner/bin:${PATH}"
-        ECR_REPO = '128913199644.dkr.ecr.us-east-1.amazonaws.com/myecrrepo'
-        AWS_REGION = 'us-east-1'
-    }
-
-    stages {
-
-        stage("Checkout") {
-            steps {
-                git branch: 'main',
-                    credentialsId: 'git-cred',
-                    url: 'https://github.com/Reshufowzi/application-code.git'
-            }
-        }
-
-        stage('Set Image Tag') {
-            steps {
-                script {
-                    def shortHash = sh(
-                        script: "git rev-parse --short HEAD",
-                        returnStdout: true
-                    ).trim()
-
-                    env.IMAGE_TAG = "${BUILD_NUMBER}-${shortHash}"
-                    echo "Using image tag: ${env.IMAGE_TAG}"
-                }
-            }
-        }
-
-        stage('SonarQube Analysis') {
-            steps {
-                withSonarQubeEnv("${SONARQUBE_SERVER}") {
-                    sh "sonar-scanner"
-                }
-            }
-        }
-
-        stage('Build Docker Image') {
-            steps {
-                echo "Using updated Image tag ${IMAGE_NAME}:${IMAGE_TAG}"
-
-                sh "docker build -t ${IMAGE_NAME}:${IMAGE_TAG} ."
-                sh "docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:latest"
-            }
-        }
-
-        stage('Image Scan') {
-            steps {
-                sh "trivy image ${IMAGE_NAME}:${IMAGE_TAG} > report.txt"
-            }
-        }
-
-        stage('Push to ECR') {
-            steps {
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-cred']]) {
-                    sh '''
-                        aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REPO
-                        docker tag $IMAGE_NAME:$IMAGE_TAG $ECR_REPO:$IMAGE_TAG
-                        docker push $ECR_REPO:$IMAGE_TAG
-
-                        docker tag $IMAGE_NAME:$IMAGE_TAG $ECR_REPO:latest
-                        docker push $ECR_REPO:latest
-                    '''
-                }
-            }
-        }
-
-    }
-}
-```
-
-### Final Jenkinsfile
-```
-pipeline {
-    agent any
-
-    environment {
-        IMAGE_NAME = 'mydockerimage'
-        SONARQUBE_SERVER = 'SonarQubeServer'
-        PATH = "/opt/sonar-scanner/bin:${PATH}"
-        ECR_REPO = '128913199644.dkr.ecr.us-east-1.amazonaws.com/myecrrepo'
-        AWS_REGION = 'us-east-1'
-        DEPLOYMENT_REPO = 'https://github.com/NSKiru-thiga77/Capstone_CD.git'
-    }
-
-    stages {
-
-        stage("Checkout") {
-            steps {
-                git branch: 'main',
-                    credentialsId: 'git-cred',
-                    url: 'https://github.com/NSKiru-thiga77/Capstone_CI.git'
-            }
-        }
-
-        stage('Set Image Tag') {
-            steps {
-                script {
-                    def shortHash = sh(
-                        script: "git rev-parse --short HEAD",
-                        returnStdout: true
-                    ).trim()
-
-                    env.IMAGE_TAG = "${BUILD_NUMBER}-${shortHash}"
-                    echo "Using image tag: ${env.IMAGE_TAG}"
-                }
-            }
-        }
-
-        stage('SonarQube Analysis') {
-            steps {
-                withSonarQubeEnv("${SONARQUBE_SERVER}") {
-                    sh "sonar-scanner"
-                }
-            }
-        }
-
-        stage('Build Docker Image') {
-            steps {
-                echo "Using updated Image tag ${IMAGE_NAME}:${IMAGE_TAG}"
-
-                sh "docker build -t ${IMAGE_NAME}:${IMAGE_TAG} ."
-                sh "docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:latest"
-            }
-        }
-
-        stage('Image Scan') {
-            steps {
-                sh "trivy image ${IMAGE_NAME}:${IMAGE_TAG} > report.txt"
-            }
-        }
-
-        stage('Push to ECR') {
-            steps {
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-cred']]) {
-                    sh '''
-                        aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ECR_REPO
-                        docker tag $IMAGE_NAME:$IMAGE_TAG $ECR_REPO:$IMAGE_TAG
-                        docker push $ECR_REPO:$IMAGE_TAG
-
-                        docker tag $IMAGE_NAME:$IMAGE_TAG $ECR_REPO:latest
-                        docker push $ECR_REPO:latest
-                    '''
-                }
-            }
-        }
-
-        stage('Update GitOps Repo') {
-            steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'git-cred',
-                    usernameVariable: 'GIT_USERNAME',
-                    passwordVariable: 'GIT_PASSWORD'
-                )]) {
-                    sh '''
-                        rm -rf gitops-repo
-                        git clone https://$GIT_USERNAME:$GIT_PASSWORD@github.com/NSKiru-thiga77/Capstone_CD.git gitops-repo
-
-                        cd gitops-repo/k8s || exit 1
-
-                        echo "Before update:"
-                        grep image deployment.yaml
-
-                        sed -i "s#image: ${ECR_REPO}:.*#image: ${ECR_REPO}:${IMAGE_TAG}#g" deployment.yaml
-
-                        echo "After update:"
-                        grep image deployment.yaml
-
-                        git config user.email "jenkins@local"
-                        git config user.name "Jenkins"
-
-                        git add deployment.yaml
-                        git commit -m "Update image tag to ${IMAGE_TAG} (Build ${BUILD_NUMBER})" || echo "No changes to commit"
-                        git push origin main
-                    '''
-                }
-            }
-        }
-
-    }
-}
-
-```
