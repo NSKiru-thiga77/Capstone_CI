@@ -518,7 +518,7 @@ pipeline {
         PATH = "/opt/sonar-scanner/bin:${PATH}"
         ECR_REPO = '128913199644.dkr.ecr.us-east-1.amazonaws.com/myecrrepo'
         AWS_REGION = 'us-east-1'
-        DEPLOYMENT_REPO = 'https://github.com/Reshufowzi/deployment-repo.git'
+        DEPLOYMENT_REPO = 'https://github.com/NSKiru-thiga77/Capstone_CD.git'
     }
 
     stages {
@@ -527,7 +527,7 @@ pipeline {
             steps {
                 git branch: 'main',
                     credentialsId: 'git-cred',
-                    url: 'https://github.com/Reshufowzi/application-code.git'
+                    url: 'https://github.com/NSKiru-thiga77/Capstone_CI.git'
             }
         }
 
@@ -592,7 +592,7 @@ pipeline {
                 )]) {
                     sh '''
                         rm -rf gitops-repo
-                        git clone https://$GIT_USERNAME:$GIT_PASSWORD@github.com/Reshufowzi/deployment-repo.git gitops-repo
+                        git clone https://$GIT_USERNAME:$GIT_PASSWORD@github.com/NSKiru-thiga77/Capstone_CD.git gitops-repo
 
                         cd gitops-repo/k8s || exit 1
 
