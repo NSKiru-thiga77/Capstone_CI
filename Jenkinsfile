@@ -5,7 +5,7 @@ pipeline {
         IMAGE_NAME = 'mydockerimage'
         SONARQUBE_SERVER = 'SonarQubeServer'
         PATH = "/opt/sonar-scanner/bin:${PATH}"
-        ECR_REPO = '128913199644.dkr.ecr.us-east-1.amazonaws.com/myecrrepo'
+        ECR_REPO = '820171507408.dkr.ecr.us-east-1.amazonaws.com/myecr-reop'
         AWS_REGION = 'us-east-1'
         DEPLOYMENT_REPO = 'https://github.com/NSKiru-thiga77/Capstone_CD.git'
     }
